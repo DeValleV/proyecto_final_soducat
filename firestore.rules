@@ -1,0 +1,117 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUsername(name) {
+      return name is string
+        && name.size() >= 3
+        && name.size() <= 20
+        && name.matches('^[a-zA-Z0-9_-]{3,20}$');
+    }
+
+    function maxScoreForSize(size) {
+      return size * size * 12;
+    }
+
+    // Perfil del jugador: solo lectura y escritura del propio dueño.
+    match /players/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'username',
+          'email',
+          'highScore',
+          'gamesWon',
+          'hintsAvailable',
+          'createdAt'
+        ])
+        && request.resource.data.uid == userId
+        && isValidUsername(request.resource.data.username)
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.highScore is int
+        && request.resource.data.highScore == 0
+        && request.resource.data.gamesWon is int
+        && request.resource.data.gamesWon == 0
+        && request.resource.data.hintsAvailable is int
+        && request.resource.data.hintsAvailable >= 0
+        && request.resource.data.hintsAvailable <= 3
+        && request.resource.data.createdAt is timestamp;
+
+      allow update: if isOwner(userId)
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'username',
+          'email',
+          'highScore',
+          'gamesWon',
+          'hintsAvailable',
+          'createdAt'
+        ])
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.createdAt == resource.data.createdAt
+        && isValidUsername(request.resource.data.username)
+        && request.resource.data.highScore is int
+        && request.resource.data.highScore >= resource.data.highScore
+        && request.resource.data.highScore <= 3072
+        && request.resource.data.gamesWon is int
+        && request.resource.data.gamesWon >= resource.data.gamesWon
+        && request.resource.data.gamesWon <= resource.data.gamesWon + 1
+        && request.resource.data.hintsAvailable is int
+        && request.resource.data.hintsAvailable >= 0
+        && request.resource.data.hintsAvailable <= 3;
+
+      allow delete: if false;
+    }
+
+    // Ranking global inmutable: lectura para autenticados, creación solo por dueño.
+    match /leaderboard/{matchId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'username',
+          'boardSize',
+          'score',
+          'elapsedSeconds',
+          'hintsUsed',
+          'completedAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && isValidUsername(request.resource.data.username)
+        && request.resource.data.boardSize is int
+        && request.resource.data.boardSize >= 8
+        && request.resource.data.boardSize <= 16
+        && request.resource.data.score is int
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= maxScoreForSize(request.resource.data.boardSize)
+        && request.resource.data.elapsedSeconds is int
+        && request.resource.data.elapsedSeconds > 0
+        && request.resource.data.elapsedSeconds <= 86400
+        && request.resource.data.hintsUsed is int
+        && request.resource.data.hintsUsed >= 0
+        && request.resource.data.hintsUsed <= request.resource.data.boardSize
+        && request.resource.data.completedAt is timestamp;
+
+      allow update, delete: if false;
+    }
+
+    // Denegar cualquier otra colección por defecto.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
